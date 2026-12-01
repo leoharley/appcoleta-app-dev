@@ -107,6 +107,33 @@ class Question {
     return null;
   }
 
+  /// Alternativas que encerram a entrevista (option_value), marcadas com o
+  /// botão "Encerra" no editor do painel. Ex.: "Não aceita participar".
+  List<String> get endOn {
+    final v = validation?['end_on'];
+    if (v is List) return v.map((e) => e.toString()).toList();
+    return const [];
+  }
+
+  /// A resposta dada a esta pergunta encerra a entrevista?
+  bool endsInterviewWith(dynamic response) {
+    final ends = endOn;
+    if (ends.isEmpty || response == null) return false;
+    String n(dynamic s) =>
+        s.toString().toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final alvo = <String>{};
+    for (final e in ends) {
+      alvo.add(n(e));
+      for (final o in options) {
+        if (o.optionValue != null && n(o.optionValue) == n(e)) {
+          alvo.add(n(o.optionText));
+        }
+      }
+    }
+    final valores = response is List ? response : [response];
+    return valores.any((r) => r != null && alvo.contains(n(r)));
+  }
+
   double? validationNumber(String key) {
     final v = validation?[key];
     if (v is num) return v.toDouble();

@@ -742,10 +742,34 @@ class _QuestionScreenState extends State<QuestionScreen>
   ) {
     final isFirstQuestion = visibleIndex == 0;
     final isLastQuestion = visibleIndex == totalVisible - 1;
+    final encerra = originalIndex >= 0 &&
+        originalIndex < formProvider.questions.length &&
+        formProvider.questions[originalIndex].endsInterviewWith(
+          formProvider.getResponse(formProvider.questions[originalIndex].id),
+        );
 
     return Padding(
       padding: const EdgeInsets.only(top: 20),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (encerra)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                border: Border.all(color: Colors.red.shade200),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Esta resposta encerra a entrevista. Toque em '
+                '"${formProvider.isEditMode ? 'Atualizar' : 'Finalizar'}" para concluir.',
+                style: TextStyle(color: Colors.red.shade800, fontSize: 14),
+              ),
+            ),
+          Row(
         children: [
           if (!isFirstQuestion)
             Expanded(
@@ -802,6 +826,8 @@ class _QuestionScreenState extends State<QuestionScreen>
               ),
             ),
           ),
+        ],
+      ),
         ],
       ),
     );

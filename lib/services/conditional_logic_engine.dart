@@ -19,8 +19,21 @@ class ConditionalLogicEngine {
 
     final Map<int, QuestionState> newStates = {};
 
+    // Depois de uma resposta que encerra a entrevista (alternativa marcada
+    // "Encerra" no painel), as perguntas seguintes somem e a atual vira a
+    // última: o botão passa a ser "Finalizar".
+    bool encerrada = false;
+
     // Processar cada questão por índice
     for (int index = 0; index < questions.length; index++) {
+      if (encerrada) {
+        newStates[index] = QuestionState(
+          visible: false,
+          required: false,
+          originalRequired: questions[index].isRequired,
+        );
+        continue;
+      }
       final question = questions[index];
 
       print('🔧 === PROCESSANDO QUESTÃO $index ===');
@@ -62,6 +75,10 @@ class ConditionalLogicEngine {
         required: required,
         originalRequired: question.isRequired,
       );
+
+      if (visible && question.endsInterviewWith(responses[question.id])) {
+        encerrada = true;
+      }
 
       print(
         '✅ Estado final questão $index: visible=$visible, required=$required',

@@ -854,7 +854,44 @@ class FormProvider with ChangeNotifier {
       };
     }
     if (_optionOrders.isNotEmpty) m['option_orders'] = Map<String, dynamic>.from(_optionOrders);
+    m.remove('encerrada_na_pergunta');
+    m.remove('encerrada_resposta');
+    final fim = perguntaQueEncerrou;
+    if (fim != null) {
+      m['encerrada_na_pergunta'] = fim.id;
+      final valor = _responses[fim.id]?.getValue();
+      final valores = valor is List ? valor : [valor];
+      m['encerrada_resposta'] = valores.map((v) {
+        for (final o in fim.options) {
+          if ((o.optionValue ?? o.optionText) == v?.toString()) return o.optionText;
+        }
+        return v?.toString() ?? '';
+      }).join(', ');
+    }
     return m;
+  }
+
+  /// Pergunta cuja resposta encerrou a entrevista (alternativa marcada
+  /// "Encerra" no painel), ou null se a entrevista seguiu normalmente.
+  Question? get perguntaQueEncerrou {
+    for (int i = 0; i < _questions.length; i++) {
+      if (_questionStates[i]?.visible == false) continue;
+      final q = _questions[i];
+      final r = _responses[q.id];
+      if (r != null && q.endsInterviewWith(r.getValue())) return q;
+    }
+    return null;
+  }
+
+  /// Respostas que são gravadas. Se a entrevista foi encerrada por uma
+  /// resposta, as das perguntas seguintes (dadas antes de o entrevistador
+  /// voltar e mudar a resposta) ficam de fora.
+  List<QuestionResponse> _responsesParaSalvar() {
+    final fim = perguntaQueEncerrou;
+    if (fim == null) return _responses.values.toList();
+    final idxFim = _questions.indexOf(fim);
+    final ate = <int>{for (int i = 0; i <= idxFim; i++) _questions[i].id};
+    return _responses.values.where((r) => ate.contains(r.questionId)).toList();
   }
 
   void _resetMeta() {
@@ -1199,7 +1236,7 @@ class FormProvider with ChangeNotifier {
           id: editId, // ← CRÍTICO: Usar ID existente para sobrescrever
           syncStatus: 'pending', // Manter como pending para sincronizar depois
           completedAt: DateTime.now(),
-          responses: _responses.values.toList(),
+          responses: _responsesParaSalvar(),
           photoPath: finalPhotoFilename,
           photoPath2: finalPhotoFilename2,
           audioPath: finalAudioFilename,
@@ -1221,7 +1258,7 @@ class FormProvider with ChangeNotifier {
         formToSave = _currentForm!.copyWith(
           syncStatus: 'pending', // SEMPRE inicia como pending
           completedAt: DateTime.now(),
-          responses: _responses.values.toList(),
+          responses: _responsesParaSalvar(),
           photoPath: finalPhotoFilename,
           photoPath2: finalPhotoFilename2,
           audioPath: finalAudioFilename,
@@ -1270,7 +1307,7 @@ class FormProvider with ChangeNotifier {
             syncStatus: 'pending',
             startedAt: _currentForm!.startedAt,
             completedAt: DateTime.now(),
-            responses: _responses.values.toList(),
+            responses: _responsesParaSalvar(),
             photoPath: finalPhotoFilename,
             photoPath2: finalPhotoFilename2,
           );
@@ -1371,7 +1408,7 @@ class FormProvider with ChangeNotifier {
           final emergencyForm = _currentForm!.copyWith(
             syncStatus: 'pending',
             completedAt: DateTime.now(),
-            responses: _responses.values.toList(),
+            responses: _responsesParaSalvar(),
             photoPath: uploadedPhotoFilename ?? _currentForm!.photoPath,
             photoPath2: _currentForm!.photoPath2,
           );
