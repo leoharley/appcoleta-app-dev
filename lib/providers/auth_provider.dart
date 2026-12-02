@@ -78,37 +78,14 @@ class AuthProvider with ChangeNotifier {
       print('   São iguais? ${savedVersion == currentVersion}');
 
       if (savedVersion != currentVersion) {
-        // APP FOI ATUALIZADO - Forçar logout
-        print('🆕 ========================================');
-        print('🆕 === APP ATUALIZADO DETECTADO!!! ===');
-        print('🆕 ========================================');
-        print('📱 Versão anterior: $savedVersion');
-        print('📱 Nova versão: $currentVersion');
-        print('🚪 Forçando logout por segurança...');
-        print('🆕 ========================================');
-
-        // Fazer logout completo (limpar token)
-        print('🧹 Removendo auth_token...');
-        await prefs.remove('auth_token');
-        print('🧹 Removendo login_timestamp...');
-        await prefs.remove('login_timestamp');
-
-        // Atualizar versão salva
-        print('💾 Atualizando versão salva para: $currentVersion');
+        // App atualizado: só registra a versão nova. NÃO desloga mais.
+        // Antes o token era apagado a cada versão, e o aplicador que recebia
+        // a atualização e depois ficava sem sinal não conseguia entrar (o
+        // login precisa de internet). O token é assinado e conferido pelo
+        // servidor; trocar de versão não muda nada nisso.
+        print('🆕 App atualizado: $savedVersion → $currentVersion (sessão mantida)');
         await prefs.setString('app_version', currentVersion);
-
-        // Verificar se salvou
-        final String? verificacao = prefs.getString('app_version');
-        print('✅ Verificação: versão salva agora é: $verificacao');
-
-        // Resetar estado de autenticação
-        _isAuthenticated = false;
-        _user = null;
-
-        print('✅ Logout forçado concluído!');
-        print('🆕 ========================================');
-
-        return true; // Houve atualização e logout
+        return false;
       }
 
       print('✅ Mesma versão - sem necessidade de logout');
@@ -455,9 +432,15 @@ class AuthProvider with ChangeNotifier {
         
         // Tentar carregar dados do usuário salvos localmente primeiro
         await _loadSavedUserData(prefs, userId);
-        
-        // Verificar token com servidor (opcional - só se houver conexão)
-        await _verifyTokenWithServer(token, prefs);
+
+        // Verificar token com servidor (opcional - só se houver conexão).
+        // Com o usuário já restaurado do aparelho, a conferência roda em
+        // segundo plano: sem sinal, o app abre na hora em vez de esperar.
+        if (_isAuthenticated) {
+          _verifyTokenWithServer(token, prefs).then((_) => notifyListeners());
+        } else {
+          await _verifyTokenWithServer(token, prefs);
+        }
       } else {
         if (kDebugMode) {
           print('No saved authentication data found');

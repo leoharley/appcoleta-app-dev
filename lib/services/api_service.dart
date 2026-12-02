@@ -115,6 +115,8 @@ class ApiService {
 
   static Future<Map<String, dynamic>> verifyToken(String token) async {
     try {
+      // Prazo curto: com sinal fraco a requisição podia ficar pendurada e
+      // prender o app na tela de abertura. Sem resposta, segue offline.
       final response = await http.get(
         Uri.parse('$baseUrl/auth/verify'),
         headers: {
@@ -122,7 +124,7 @@ class ApiService {
           'Accept': 'application/json',
           'Authorization': 'Bearer $token',
         },
-      );
+      ).timeout(const Duration(seconds: 8));
 
       final responseData = jsonDecode(response.body);
 
