@@ -1255,6 +1255,15 @@ class FormProvider with ChangeNotifier {
         }
       } else {
         print('📝 MODO NOVO FORMULÁRIO - Criando novo registro');
+        // O id local nasce aqui e fica no formulário atual. Antes ele era
+        // gerado dentro do saveFormResponse e não voltava: finalizar de novo
+        // a mesma entrevista criava OUTRA cópia no aparelho (mesmo client_id,
+        // outra foto), que o painel recebia como "duplicada" — e a foto da
+        // cópia nunca era ligada à entrevista.
+        if (_currentForm!.id == null) {
+          _currentForm = _currentForm!.copyWith(
+              id: DateTime.now().millisecondsSinceEpoch);
+        }
         formToSave = _currentForm!.copyWith(
           syncStatus: 'pending', // SEMPRE inicia como pending
           completedAt: DateTime.now(),
@@ -1784,6 +1793,66 @@ class FormProvider with ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Nomes das fotos e áudios que ainda estão no aparelho esperando envio.
+  /// null = não foi possível listar (aí nenhuma entrevista sobe, por
+  /// segurança, como antes).
+  Future<Set<String>?> _pendingMediaNamesOrNull() async {
+    try {
+      final nomes = <String>{};
+      if (!PlatformCaps.hasFileSystem) {
+        nomes.addAll(await WebMediaStore.listPendingFilenames('photo'));
+        nomes.addAll(await WebMediaStore.listPendingFilenames('audio'));
+        return nomes;
+      }
+      for (final p in await PhotoStorageService.getPendingPhotos()) {
+        final f = p['filename']?.toString();
+        if (f != null && f.isNotEmpty) nomes.add(f);
+      }
+      final appDocDir = await getApplicationDocumentsDirectory();
+      final audioDir = Directory('${appDocDir.path}/offline_audios');
+      if (await audioDir.exists()) {
+        for (final f in audioDir.listSync().whereType<File>()) {
+          nomes.add(f.path.split(Platform.pathSeparator).last);
+        }
+      }
+      return nomes;
+    } catch (e) {
+      print('⚠️ Não listou as mídias pendentes: $e');
+      return null;
+    }
+  }
+
+  /// Áudios ainda no aparelho, para o painel do app mostrar junto com
+  /// formulários e fotos.
+  Future<int> pendingAudioCount() async {
+    try {
+      if (!PlatformCaps.hasFileSystem) {
+        return await WebMediaStore.pendingCount('audio');
+      }
+      final appDocDir = await getApplicationDocumentsDirectory();
+      final audioDir = Directory('${appDocDir.path}/offline_audios');
+      if (!await audioDir.exists()) return 0;
+      return audioDir.listSync().whereType<File>().length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<Set<String>> _pendingMediaNames() async =>
+      await _pendingMediaNamesOrNull() ?? <String>{'*'};
+
+  /// A entrevista tem foto ou áudio ainda no aparelho? ('*' = não se sabe:
+  /// trata como sim.)
+  bool _temMidiaPendente(FormResponse form, Set<String> pendentes) {
+    if (pendentes.contains('*')) return true;
+    for (final m in [form.photoPath, form.photoPath2, form.audioPath]) {
+      if (m == null || m.isEmpty) continue;
+      final nome = m.split('/').last.split(r'\').last;
+      if (pendentes.contains(nome)) return true;
+    }
+    return false;
+  }
+
   Future<int> syncPendingForms() async {
     ErrorReporter.flush();
     print('🔄 === SINCRONIZAÇÃO COMPLETA (FORMULÁRIOS + FOTOS) ===');
@@ -1864,19 +1933,26 @@ class FormProvider with ChangeNotifier {
             '${e.toString().replaceAll('Exception: ', '')}';
       }
 
+      // Mídia que ficou para trás segura SÓ a entrevista dela. Antes qualquer
+      // foto/áudio pendente (até uma foto solta, sem entrevista) adiava TODOS
+      // os formulários: a tela mostrava "0 fotos" e os formulários parados,
+      // sem dizer que era um áudio que não tinha subido.
+      Set<String> midiasPendentes = <String>{};
       if (mediaFailed) {
-        // Não envia os formulários: eles seriam confirmados e sairiam da
-        // fila enquanto a mídia correspondente continua no aparelho.
-        print('🛑 Envio de formulários adiado: há mídias pendentes');
-        _lastSyncError ??=
-            'Algumas fotos ou áudios não foram enviados. As respostas '
-            'continuam salvas no aparelho — tente novamente com melhor sinal.';
-        return mediaSyncedCount;
+        midiasPendentes = await _pendingMediaNames();
+        print('⚠️ Mídias ainda no aparelho: ${midiasPendentes.length}');
       }
+      int adiados = 0;
 
       int formsSyncedCount = 0;
       for (int i = 0; i < pendingForms.length; i++) {
         var form = pendingForms[i];
+
+        if (mediaFailed && _temMidiaPendente(form, midiasPendentes)) {
+          adiados++;
+          print('🛑 Formulário ${form.id} adiado: foto/áudio dele ainda no aparelho');
+          continue;
+        }
 
         try {
           // Coletas salvas por versões anteriores não têm client_id.
@@ -1961,6 +2037,16 @@ class FormProvider with ChangeNotifier {
           _lastSyncError = e.toString().replaceAll('Exception: ', '');
           await _rememberError(form, _lastSyncError!);
         }
+      }
+
+      if (adiados > 0) {
+        _lastSyncError ??= adiados == 1
+            ? '1 entrevista ficou para depois: a foto ou o áudio dela ainda '
+                'não subiu. Ela continua salva no aparelho — tente de novo '
+                'com melhor sinal.'
+            : '$adiados entrevistas ficaram para depois: a foto ou o áudio '
+                'delas ainda não subiu. Elas continuam salvas no aparelho — '
+                'tente de novo com melhor sinal.';
       }
 
       totalSynced += formsSyncedCount;

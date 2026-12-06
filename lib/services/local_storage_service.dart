@@ -199,7 +199,13 @@ class LocalStorageService {
   }
 
   // Form Responses - VERSÃO CORRIGIDA
-  static Future<void> saveFormResponse(FormResponse form) async {
+  /// Na mesma fila das outras escritas da lista (ver [_withFormsLock]): sem
+  /// ela, gravar uma entrevista enquanto a sincronização dava baixa em outra
+  /// podia regravar a lista antiga por cima.
+  static Future<void> saveFormResponse(FormResponse form) =>
+      _withFormsLock(() => _saveFormResponse(form));
+
+  static Future<void> _saveFormResponse(FormResponse form) async {
     try {
       print('💾 === INICIANDO SALVAMENTO DE FORMULÁRIO ===');
       print('📋 QuestionÃ¡rio ID: ${form.questionnaireId}');
@@ -246,21 +252,16 @@ class LocalStorageService {
       print('🔍 Formulário sendo salvo - ID: ${formWithId.id} (tipo: ${formWithId.id.runtimeType})');
       print('🔍 Total de formulários existentes: ${existingForms.length}');
 
-      // Listar todos os IDs existentes para comparação
-      for (int i = 0; i < existingForms.length; i++) {
-        print('🔍 Formulário existente[$i] - ID: ${existingForms[i].id} (tipo: ${existingForms[i].id.runtimeType})');
-      }
-
+      // Sem log por entrevista: com 100+ coletas no aparelho eram centenas de
+      // linhas a cada finalização, e no navegador de celular simples isso
+      // sozinho custava segundos.
       bool formExists = false;
       for (int i = 0; i < existingForms.length; i++) {
-        print('🔍 Comparando: ${existingForms[i].id} == ${formWithId.id} ?');
         if (existingForms[i].id == formWithId.id) {
-          print('🔄 ✅ MATCH ENCONTRADO! Atualizando formulário existente com ID: ${formWithId.id}');
+          print('🔄 Atualizando formulário existente com ID: ${formWithId.id}');
           existingForms[i] = formWithId;
           formExists = true;
           break;
-        } else {
-          print('🔍 ❌ Não é igual (${existingForms[i].id} != ${formWithId.id})');
         }
       }
 
@@ -280,9 +281,7 @@ class LocalStorageService {
       final jsonList = <Map<String, dynamic>>[];
       for (int i = 0; i < existingForms.length; i++) {
         try {
-          final json = existingForms[i].toJson();
-          jsonList.add(json);
-          print('✅ Formulário $i serializado (ID: ${existingForms[i].id})');
+          jsonList.add(existingForms[i].toJson());
         } catch (e) {
           print('❌ Erro ao serializar formulário $i: $e');
           // Continua com os outros formulários
@@ -303,15 +302,8 @@ class LocalStorageService {
         print('✅ === FORMULÁRIO SALVO COM SUCESSO ===');
         print('📋 ID salvo: ${formWithId.id}');
         print('📋 Total de formulários no storage: ${existingForms.length}');
-        
-        // Verificação imediata para confirmar salvamento
-        final verification = prefs.getString(_formsKey);
-        if (verification != null) {
-          final verificationList = jsonDecode(verification) as List<dynamic>;
-          print('✅ Verificação: ${verificationList.length} formulários confirmados no storage');
-        } else {
-          print('❌ ERRO: Verificação falhou - nada encontrado no storage após salvamento');
-        }
+        // (A releitura de "verificação" que havia aqui decodificava a lista
+        // inteira de novo só para contar; setString já confirmou a gravação.)
       } else {
         print('❌ ERRO: SharedPreferences.setString retornou false');
         throw Exception('Falha ao salvar no SharedPreferences');

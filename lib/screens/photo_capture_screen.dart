@@ -83,6 +83,67 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Enquanto finaliza (localização + gravação no aparelho), a tela fica
+    // travada. Antes os quadros de foto continuavam ativos: o aplicador,
+    // achando que nada acontecia, tirava outra foto, e a troca apagava do
+    // aparelho a foto que já tinha sido gravada na entrevista — ela nunca
+    // subia, e a nova chegava ao painel sem entrevista.
+    return PopScope(
+      canPop: !_isNavigating,
+      child: Stack(
+        children: [
+          _buildScaffold(context),
+          if (_isNavigating) _buildSavingOverlay(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSavingOverlay() {
+    return Positioned.fill(
+      child: Material(
+        color: Colors.black.withOpacity(0.45),
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 32),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE8962E)),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _isLoadingLocation
+                      ? 'Obtendo a localização...'
+                      : 'Salvando a entrevista...',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF23345F),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Aguarde. Não tire outra foto nem feche o app.',
+                  style: TextStyle(fontSize: 13, color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -99,7 +160,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
                 children: [
                   // Botão voltar
                   IconButton(
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: _isNavigating ? null : () => Navigator.pop(context),
                     icon: const Icon(
                       Icons.arrow_back,
                       color: Color(0xFF23345F),
@@ -199,7 +260,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
 
   Widget _buildPhotoCapture() {
     return GestureDetector(
-      onTap: _capturePhoto,
+      onTap: _isNavigating ? null : _capturePhoto,
       child: Container(
         height: 150,
         decoration: BoxDecoration(
@@ -246,7 +307,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
 
   Widget _buildPhotoCapture2() {
     return GestureDetector(
-      onTap: _capturePhoto2,
+      onTap: _isNavigating ? null : _capturePhoto2,
       child: Container(
         height: 150,
         decoration: BoxDecoration(
@@ -385,7 +446,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
               ),
               IconButton(
                 icon: const Icon(Icons.refresh, color: Color(0xFFE8962E)),
-                onPressed: _retakePhoto2,
+                onPressed: _isNavigating ? null : _retakePhoto2,
                 tooltip: 'Refazer foto 2',
               ),
             ],
@@ -556,8 +617,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
           Expanded(
             flex: _hasPhoto1 ? 2 : 1,
             child: ElevatedButton(
-              //onPressed: _isNavigating ? null : (canFinish ? _completeForm : null),
-              onPressed: _completeForm,
+              onPressed: _isNavigating ? null : _completeForm,
               style: ElevatedButton.styleFrom(
                 backgroundColor: canFinish ? const Color(0xFFE8962E) : Colors.grey,
                 foregroundColor: Colors.white,
@@ -599,7 +659,52 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
     return ResizeImage(base, width: 640, allowUpscaling: false);
   }
 
+  /// Web: guarda a foto nova e só então solta a anterior.
+  ///
+  /// A ordem importa. Antes a anterior era apagada do IndexedDB ANTES de a
+  /// nova ser ligada à entrevista; se a entrevista já tinha sido gravada com
+  /// a anterior (finalização em andamento, ou a câmera aberta enquanto ela
+  /// terminava), a entrevista ficava apontando para uma foto que não existia
+  /// mais e a nova subia sem entrevista.
+  Future<void> _trocarFotoWeb(String filename, Uint8List bytes,
+      {required bool segunda}) async {
+    await WebMediaStore.save(filename: filename, bytes: bytes, kind: 'photo');
+
+    if (!mounted || _isNavigating) {
+      // A entrevista já foi (ou está sendo) gravada com a foto anterior:
+      // esta nova seria órfã. Mantém a anterior.
+      print('⚠️ Foto tirada durante a finalização — descartada ($filename)');
+      await WebMediaStore.delete(filename);
+      return;
+    }
+
+    final anterior = segunda ? _photo2Filename : _photoFilename;
+    setState(() {
+      if (segunda) {
+        _capturedPhoto2Bytes = bytes;
+        _photo2Filename = filename;
+      } else {
+        _capturedPhotoBytes = bytes;
+        _photoFilename = filename;
+      }
+    });
+    final provider = Provider.of<FormProvider>(context, listen: false);
+    if (segunda) {
+      provider.setPhoto2(filename);
+    } else {
+      provider.setPhoto(filename);
+    }
+    if (anterior != null && anterior != filename) {
+      try {
+        await WebMediaStore.delete(anterior);
+      } catch (e) {
+        print('⚠️ Não apagou a foto anterior $anterior: $e');
+      }
+    }
+  }
+
   Future<void> _capturePhoto() async {
+    if (_isNavigating) return;
     print('📸 Tentando capturar foto');
 
     try {
@@ -637,22 +742,12 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
             );
             final filename =
                 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
-            // Foto anterior refeita? Remover a pendência órfã.
-            if (_photoFilename != null) {
-              await WebMediaStore.delete(_photoFilename!);
-            }
-            await WebMediaStore.save(
-                filename: filename, bytes: bytes, kind: 'photo');
-            setState(() {
-              _capturedPhotoBytes = bytes;
-              _photoFilename = filename;
-            });
-            if (mounted) {
-              Provider.of<FormProvider>(context, listen: false)
-                  .setPhoto(filename);
-            }
+            await _trocarFotoWeb(filename, bytes, segunda: false);
             return;
           }
+
+          // Câmera aberta enquanto a entrevista era finalizada: ignora.
+          if (!mounted || _isNavigating) return;
 
           setState(() {
             _capturedPhoto = File(photo.path);
@@ -700,20 +795,21 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
     }
   }
 
+  /// Refazer só limpa a pré-visualização. A foto anterior continua guardada
+  /// e ligada à entrevista até a nova ser tirada (aí ela é trocada em
+  /// [_trocarFotoWeb]). Antes ela era apagada aqui: se o aplicador não
+  /// tirasse outra, a entrevista seguia apontando para uma foto inexistente.
   void _retakePhoto() {
+    if (_isNavigating) return;
     print('🔄 Refazendo foto');
-    // Web: remover a pendência do IndexedDB para não subir foto órfã.
-    if (_photoFilename != null) {
-      WebMediaStore.delete(_photoFilename!);
-    }
     setState(() {
       _capturedPhoto = null;
       _capturedPhotoBytes = null;
-      _photoFilename = null;
     });
   }
 
   Future<void> _capturePhoto2() async {
+    if (_isNavigating) return;
     print('📸 Tentando capturar segunda foto');
 
     try {
@@ -749,21 +845,11 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
             );
             final filename =
                 'photo2_${DateTime.now().millisecondsSinceEpoch}.jpg';
-            if (_photo2Filename != null) {
-              await WebMediaStore.delete(_photo2Filename!);
-            }
-            await WebMediaStore.save(
-                filename: filename, bytes: bytes, kind: 'photo');
-            setState(() {
-              _capturedPhoto2Bytes = bytes;
-              _photo2Filename = filename;
-            });
-            if (mounted) {
-              Provider.of<FormProvider>(context, listen: false)
-                  .setPhoto2(filename);
-            }
+            await _trocarFotoWeb(filename, bytes, segunda: true);
             return;
           }
+
+          if (!mounted || _isNavigating) return;
 
           setState(() {
             _capturedPhoto2 = File(photo.path);
@@ -808,15 +894,11 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
   }
 
   void _retakePhoto2() {
+    if (_isNavigating) return;
     print('🔄 Refazendo segunda foto');
-    // Web: remover a pendência do IndexedDB para não subir foto órfã.
-    if (_photo2Filename != null) {
-      WebMediaStore.delete(_photo2Filename!);
-    }
     setState(() {
       _capturedPhoto2 = null;
       _capturedPhoto2Bytes = null;
-      _photo2Filename = null;
     });
   }
 
@@ -930,19 +1012,22 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> {
       return;
     } */
 
+    // Trava a tela JÁ na busca da localização: ela pode levar dezenas de
+    // segundos, e sem aviso o aplicador achava que "não finalizava".
+    setState(() {
+      _isNavigating = true;
+    });
+
     // Localização obrigatória: não deixa finalizar sem coordenadas gravadas.
     // Tenta capturar em laço, explicando a falha e oferecendo nova tentativa.
     if (widget.questionnaire.requiresLocation) {
       final temLocalizacao = await _ensureLocationOrBlock();
       if (!temLocalizacao) {
         print('📍 Finalização bloqueada: sem localização capturada');
+        if (mounted) setState(() => _isNavigating = false);
         return;
       }
     }
-
-    setState(() {
-      _isNavigating = true;
-    });
 
     try {
       final formProvider = Provider.of<FormProvider>(context, listen: false);

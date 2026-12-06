@@ -52,6 +52,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     'error': 0,
   };
   bool _loadingPhotosStats = true;
+  // Áudios esperando envio. Antes não apareciam: um áudio que não subia
+  // segurava os formulários e a tela mostrava "0 fotos", sem explicação.
+  int _pendingAudios = 0;
   String _appVersion = '';
   StreamSubscription<ConnectivityResult>? _connectivitySub;
   bool _hasNetwork = true;
@@ -251,8 +254,10 @@ class _DashboardScreenState extends State<DashboardScreen>
 
       // Contagem leve: não carrega as coletas enviadas, só conta.
       final counts = await formProvider.getFormCounts();
+      final audios = await formProvider.pendingAudioCount();
 
       setState(() {
+        _pendingAudios = audios;
         _pendingForms = pendingForms;
         _syncedCount = counts['synced'] ?? 0;
         _loadingPendingForms = false;
@@ -724,7 +729,14 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Widget _buildPendingFormsCard() {
     final totalPendingItems =
-        _pendingForms.length + (_photosStats['pending'] ?? 0);
+        _pendingForms.length + (_photosStats['pending'] ?? 0) + _pendingAudios;
+    final nf = _pendingForms.length;
+    final np = _photosStats['pending'] ?? 0;
+    final resumoPendentes = [
+      '$nf formulário${nf != 1 ? 's' : ''}',
+      '$np foto${np != 1 ? 's' : ''}',
+      '$_pendingAudios áudio${_pendingAudios != 1 ? 's' : ''}',
+    ].join(', ');
 
     return Container(
       decoration: BoxDecoration(
@@ -781,7 +793,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ? 'Verificando...'
                             : totalPendingItems == 0
                             ? 'Todos os dados estão sincronizados'
-                            : '${_pendingForms.length} formulário${_pendingForms.length != 1 ? 's' : ''} e ${_photosStats['pending']} foto${_photosStats['pending'] != 1 ? 's' : ''} pendente${totalPendingItems != 1 ? 's' : ''}',
+                            : 'Pendentes: $resumoPendentes',
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.grey.shade600,
@@ -848,6 +860,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                       (_photosStats['pending'] ?? 0) > 0
                           ? Colors.orange
                           : Colors.grey,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildStatsItem(
+                      'Áudios',
+                      '$_pendingAudios',
+                      Icons.mic_none,
+                      _pendingAudios > 0 ? Colors.orange : Colors.grey,
                     ),
                   ),
                 ],
