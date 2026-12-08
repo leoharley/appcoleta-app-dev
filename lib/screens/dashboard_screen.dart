@@ -26,6 +26,7 @@ import 'stats_screen.dart';
 import 'stats_graphs_screen.dart';
 import 'applicators_map_screen.dart';
 import '../services/photo_storage_service.dart';
+import '../services/api_service.dart';
 import 'question_analysis_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -43,6 +44,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// sobre o JSON, sem instanciar as coletas — elas só são carregadas ao
   /// abrir a tela de enviadas.
   int _syncedCount = 0;
+
+  /// Contagem do painel para este entrevistador (válidas, extras, recusadas,
+  /// refazer — geral e hoje). O total local conta tudo o que subiu; o painel
+  /// tira as extras (cota do perfil já cheia) e as recusadas, e o
+  /// entrevistador via um número e a coordenação outro. Null sem sinal.
+  Map<String, dynamic>? _contagemPainel;
   bool _loadingPendingForms = true;
   bool _isSyncing = false;
   Map<String, int> _photosStats = {
@@ -262,6 +269,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         _syncedCount = counts['synced'] ?? 0;
         _loadingPendingForms = false;
       });
+      _carregarContagemPainel();
     } catch (e, stackTrace) {
       print('❌ Erro ao carregar formulários pendentes: $e');
       print('📋 Stack trace: $stackTrace');
@@ -335,7 +343,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   _buildWelcomeCard(user),
                                   const SizedBox(height: 20),
                                   _buildPendingFormsCard(),
-                                  if (_syncedCount > 0) ...[
+                                  if (_temColetasEnviadas) ...[
                                     const SizedBox(height: 20),
                                     _buildSentFormsCard(),
                                   ],
@@ -366,7 +374,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                   // Coletas já confirmadas pelo painel.
                                   // Card próprio: continua acessível mesmo
                                   // com a fila de pendentes zerada.
-                                  if (_syncedCount > 0) ...[
+                                  if (_temColetasEnviadas) ...[
                                     const SizedBox(height: 20),
                                     _buildSentFormsCard(),
                                   ],
@@ -652,8 +660,64 @@ class _DashboardScreenState extends State<DashboardScreen>
   ///
   /// As coletas não são carregadas aqui: só o contador, lido sem instanciar
   /// os objetos. A lista é montada ao abrir a tela.
+  Future<void> _carregarContagemPainel() async {
+    if (!_hasNetwork) return;
+    final qp = Provider.of<QuestionnaireProvider>(context, listen: false);
+    final ids = qp.questionnaires.map((q) => q.id).toList();
+    // Sem a lista das pesquisas liberadas, o painel contaria as de meses
+    // atrás também. Espera a próxima carga.
+    if (ids.isEmpty) return;
+    final dados = await ApiService.getMinhasColetas(ids);
+    if (!mounted || dados == null) return;
+    setState(() => _contagemPainel = dados);
+  }
+
+  int _cont(String periodo, String campo) {
+    final p = _contagemPainel?[periodo];
+    if (p is Map) return (p[campo] as num?)?.toInt() ?? 0;
+    return 0;
+  }
+
+  bool get _temColetasEnviadas =>
+      _syncedCount > 0 || _cont('geral', 'total') > 0;
+
+  /// Linhas abaixo do título: o que o painel conta como válido e o que ficou
+  /// de fora (e por quê). Sem a contagem do painel, o texto antigo.
+  List<Widget> _linhasContagem() {
+    if (_contagemPainel == null) {
+      return const [
+        Text('Confirmadas pelo painel',
+            style: TextStyle(fontSize: 12, color: Colors.grey)),
+      ];
+    }
+    final extras = _cont('geral', 'extras');
+    final recusadas = _cont('geral', 'recusadas');
+    final refazer = _cont('geral', 'refazer');
+    final hojeV = _cont('hoje', 'validas');
+    final hojeE = _cont('hoje', 'extras');
+    Widget linha(String t, Color c) => Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(t, style: TextStyle(fontSize: 12, color: c)),
+        );
+    return [
+      linha('Válidas no painel', Colors.grey),
+      if (extras > 0)
+        linha('+ $extras extra${extras != 1 ? 's' : ''} (cota do perfil já cheia)',
+            const Color(0xFFB76E00)),
+      if (recusadas > 0)
+        linha('$recusadas recusada${recusadas != 1 ? 's' : ''} na revisão',
+            const Color(0xFFC62828)),
+      if (refazer > 0)
+        linha('$refazer para refazer', const Color(0xFFC62828)),
+      if (hojeV + hojeE > 0)
+        linha('Hoje: $hojeV válida${hojeV != 1 ? 's' : ''}'
+            '${hojeE > 0 ? ' + $hojeE extra${hojeE != 1 ? 's' : ''}' : ''}',
+            const Color(0xFF23345F)),
+    ];
+  }
+
   Widget _buildSentFormsCard() {
-    if (_syncedCount == 0) return const SizedBox.shrink();
+    if (!_temColetasEnviadas) return const SizedBox.shrink();
 
     return GestureDetector(
       onTap: _navigateToSentForms,
@@ -683,11 +747,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                     color: Color(0xFF198754), size: 20),
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Coletas Enviadas',
                       style: TextStyle(
                         fontSize: 15,
@@ -695,11 +759,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                         color: Color(0xFF23345F),
                       ),
                     ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Confirmadas pelo painel',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
+                    const SizedBox(height: 2),
+                    ..._linhasContagem(),
                   ],
                 ),
               ),
@@ -711,7 +772,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  '$_syncedCount',
+                  _contagemPainel != null
+                      ? '${_cont('geral', 'validas')}'
+                      : '$_syncedCount',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,

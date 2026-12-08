@@ -438,6 +438,29 @@ class ApiService {
     }
   }
 
+  /// Contagem das coletas do entrevistador como o painel conta: válidas,
+  /// extras (cota do perfil já cheia), recusadas e para refazer — no geral e
+  /// hoje. Retorna null sem sinal ou em erro: a tela cai no total local.
+  static Future<Map<String, dynamic>?> getMinhasColetas(
+      List<int> questionnaireIds) async {
+    try {
+      final ids = questionnaireIds.join(',');
+      final url = Uri.parse('$baseUrl/stats/minhas-coletas'
+          '${ids.isEmpty ? '' : '?questionnaire_ids=$ids'}');
+      final response = await http
+          .get(url, headers: await _getHeaders())
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return null;
+      final body = jsonDecode(response.body);
+      if (body is Map && body['success'] == true && body['data'] is Map) {
+        return Map<String, dynamic>.from(body['data'] as Map);
+      }
+    } catch (e) {
+      print('⚠️ Contagem do painel indisponível: $e');
+    }
+    return null;
+  }
+
   /// Obter estatísticas gerais do sistema (apenas para admins)
   static Future<Map<String, dynamic>> getOverviewStats() async {
     print('📊 Chamando API para estatísticas gerais');
